@@ -1,0 +1,10 @@
+[project]
+name = "unbound"
+version = "0.1.0"
+description = "Procedural drawing with Cairo"
+requires-python = ">=3.12"
+dependencies = ["pycairo", "matplotlib"]
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"

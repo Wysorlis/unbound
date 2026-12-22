@@ -1,0 +1,228 @@
+"""A sectioned Venturi tube with dimensions and an axial view."""
+
+from itertools import pairwise
+from math import ceil, floor, sqrt
+from pathlib import Path
+
+from unbound import Drawing, LinearGradient, RadialGradient, Vec2
+
+
+WIDTH, HEIGHT = 1440, 880
+CENTER_Y = 430
+SCALE = 1.6
+WALL_THICKNESS = 10
+WALL = WALL_THICKNESS * SCALE
+INLET, THROAT = 100, 50
+STATIONS = (0, 100, 180, 260, 400, 480)
+BORES = (INLET, INLET, THROAT, THROAT, INLET, INLET)
+AREA_RATIO = (THROAT / INLET) ** 2
+X = tuple(140 + station * SCALE for station in STATIONS)
+RADII = tuple(diameter * SCALE / 2 for diameter in BORES)
+
+INK = "#e4f2f5"
+MUTED = "#9bb6c3"
+GRID = "#203b47"
+FRAME = "#315463"
+METAL = "#365a6a"
+HATCH = "#648c9b"
+WATER = "#102f40"
+CYAN = "#74e4d8"
+AMBER = "#ffc17b"
+
+
+def math_number(value: float) -> str:
+    return f"{value:.3g}".replace(".", "{,}")
+
+
+def hatch(d: Drawing, points: list[Vec2], spacing: int = 12) -> None:
+    """Clip engineering hatch lines against the edges of a section polygon."""
+    ray = Vec2(1, -1).normalized()
+    normal = Vec2(-ray.y, ray.x)
+    offsets = [point.dot(normal) for point in points]
+    first = floor(min(offsets) / spacing) * spacing
+    last = ceil(max(offsets) / spacing) * spacing
+    edges = list(pairwise([*points, points[0]]))
+
+    with d.style(color=HATCH, line_width=0.8, layer=-2):
+        for offset in range(first, last + 1, spacing):
+            intersections = []
+            for start, end in edges:
+                a = start.dot(normal) - offset
+                b = end.dot(normal) - offset
+                if a <= 0 < b or b <= 0 < a:
+                    intersections.append(start.lerp(end, a / (a - b)))
+            intersections.sort(key=ray.dot)
+            for start, end in zip(intersections[::2], intersections[1::2], strict=True):
+                d.line(start, end)
+
+
+def horizontal_dimension(
+    d: Drawing, left: float, right: float, from_y: float, y: float, label: str
+) -> None:
+    middle = (left + right) / 2
+    label_width = len(label) * 10
+    gap = label_width / 2 + 11
+    with d.style(color=MUTED, line_width=1, layer=4):
+        for x in (left, right):
+            d.line((x, from_y), (x, y + 7))
+        d.arrow((middle - gap, y), (left, y), head_length=7, head_width=5)
+        d.arrow((middle + gap, y), (right, y), head_length=7, head_width=5)
+        d.text((middle - label_width / 2, y + 5), label, size=17, font="monospace")
+
+
+def draw_layout(d: Drawing) -> None:
+    paper = LinearGradient((0, 0), (0, HEIGHT), [(0, "#10212d"), (1, "#0b1720")])
+    d.rectangle((0, 0), WIDTH, HEIGHT, fill=paper, stroke=False, layer="back")
+
+    with d.style(color=FRAME, line_width=1, layer=-5):
+        d.rectangle((30, 30), WIDTH - 60, HEIGHT - 60)
+        d.line((64, 158), (1376, 158))
+        d.line((64, 717), (1376, 717))
+        d.line((991, 181), (991, 691))
+
+    with d.style(color=GRID, line_width=0.7, layer=-6):
+        for x in range(84, 972, 24):
+            d.line((x, 226), (x, 683))
+        for y in range(226, 684, 24):
+            d.line((68, y), (969, y))
+
+    with d.style(color=INK, layer=5):
+        d.text((65, 98), "Tuyère de Venturi", size=49)
+        d.text((1154, 97), f"Ø{INLET} / Ø{THROAT}", size=31, font="monospace")
+
+    with d.style(color=MUTED, layer=5):
+        d.text((68, 127), "Coupe longitudinale et section au col", size=20)
+        d.text((1156, 125), "Cotes en mm", size=16, font="monospace")
+
+    with d.style(color=CYAN, layer=5):
+        d.text((68, 202), "COUPE LONGITUDINALE", size=19, font="monospace")
+        d.text((1024, 202), "SECTION A–A", size=19, font="monospace")
+
+
+def draw_longitudinal_section(d: Drawing) -> None:
+    upper = [Vec2(x, CENTER_Y - r) for x, r in zip(X, RADII, strict=True)]
+    lower = [Vec2(x, CENTER_Y + r) for x, r in zip(X, RADII, strict=True)]
+    water = LinearGradient(
+        (0, CENTER_Y - RADII[0]),
+        (0, CENTER_Y + RADII[0]),
+        [(0, "#1a475a"), (0.5, WATER), (1, "#143b4a")],
+    )
+    d.polygon(*upper, *reversed(lower), fill=water, stroke=False, layer=-4)
+
+    for sign, inside in ((-1, upper), (1, lower)):
+        outside = [point + Vec2(0, sign * WALL) for point in inside]
+        wall = [*outside, *reversed(inside)]
+        d.polygon(*wall, fill=METAL, stroke=False, layer=-3)
+        hatch(d, wall)
+        with d.style(color=INK, line_width=1.6, line_join="round", layer=0):
+            d.polygon(*wall)
+
+    with d.style(color=INK, line_width=1.5, layer=0):
+        for x in (X[0], X[-1]):
+            for side in (-1, 1):
+                y = CENTER_Y + side * (RADII[0] + WALL + 6)
+                d.rectangle((x - 9, y - 18), 18, 36, fill=METAL)
+                d.line((x - 21, y), (x + 21, y))
+                d.rectangle((x - 20, y - 5), 7, 10, fill="#94aeb7")
+                d.rectangle((x + 13, y - 5), 7, 10, fill="#94aeb7")
+
+    with d.style(color="#8eafbe", line_width=1, dash=(16, 5, 3, 5), layer=1):
+        d.hline(CENTER_Y)
+
+    with d.style(color=CYAN, line_width=2.2, line_cap="round", layer=3):
+        d.arrow((190, 453), (267, 453), head_length=14, head_width=10)
+        d.arrow((643, 453), (720, 453), head_length=14, head_width=10)
+        d.text((205, 416), r"$Q$", size=22)
+
+    with d.style(color=CYAN, line_width=1.5, layer=3):
+        for x, bore, label in ((245, RADII[0], r"$p_1$"), (477, RADII[2], r"$p_2$")):
+            mouth = CENTER_Y - bore
+            d.line((x, 294), (x, mouth))
+            d.line((x - 6, mouth - WALL), (x + 6, mouth - WALL))
+            d.circle((x, 287), 7, fill="#10212d")
+            d.circle((x, mouth), 2.7, fill=True, stroke=False)
+            d.text((x - 12, 267), label, size=22)
+
+    cut = 535
+    with d.style(color=AMBER, line_width=1.6, layer=4):
+        with d.style(dash=(8, 6)):
+            d.line((cut, 327), (cut, 541))
+        for y in (313, 555):
+            d.circle((cut, y), 13, fill="#10212d")
+            d.text((cut - 5, y + 5), "A", size=16, font="monospace")
+
+    horizontal_dimension(d, X[2], X[3], 495, 612, str(STATIONS[3] - STATIONS[2]))
+    horizontal_dimension(d, X[0], X[-1], 553, 666, str(STATIONS[-1] - STATIONS[0]))
+
+
+def draw_axial_section(d: Drawing) -> None:
+    center = Vec2(1183, CENTER_Y)
+    bore = 70
+    outside = bore * (1 + 2 * WALL_THICKNESS / THROAT)
+    wash = RadialGradient(
+        center + Vec2(-28, -22),
+        0,
+        center,
+        outside,
+        [(0, "#236173"), (1, WATER)],
+    )
+
+    with d.style(color=INK, line_width=1.7):
+        d.circle(center, outside, fill=METAL)
+        with d.style(color=HATCH, line_width=0.8):
+            axis = Vec2(1, -1).normalized()
+            normal = Vec2(-axis.y, axis.x)
+            for offset in range(-90, 91, 12):
+                reach = sqrt(outside**2 - offset**2)
+                middle = center + normal * offset
+                d.line(middle - axis * reach, middle + axis * reach)
+        d.circle(center, bore, fill=wash)
+
+    with d.style(color="#8eafbe", line_width=1, dash=(16, 5, 3, 5), layer=1):
+        d.line((center.x, CENTER_Y - 120), (center.x, CENTER_Y + 119))
+
+    horizontal_dimension(d, center.x - bore, center.x + bore, 510, 581, f"Ø{THROAT}")
+
+    with d.style(color=INK, layer=4):
+        d.text(
+            (1026, 642),
+            rf"$A_2 / A_1 = ({THROAT}/{INLET})^2 = {math_number(AREA_RATIO)}$",
+            size=23,
+        )
+    with d.style(color=MUTED, layer=4):
+        d.text((1026, 673), "Rapport des sections de passage", size=15)
+
+
+def draw_notes(d: Drawing) -> None:
+    with d.style(color=MUTED, layer=4, line_width=1):
+        d.text((67, 755), "À DÉBIT VOLUMIQUE CONSTANT", size=15, font="monospace")
+        d.text((1050, 765), "Schéma de principe", size=23)
+        d.text((1050, 797), f"Paroi nominale de {WALL_THICKNESS} mm", size=17)
+        d.line((475, 739), (475, 823))
+        d.line((1016, 739), (1016, 823))
+
+    with d.style(color=INK, layer=4):
+        d.text(
+            (68, 802),
+            rf"$v_2 / v_1 = A_1 / A_2 = {math_number(1 / AREA_RATIO)}$",
+            size=28,
+        )
+        d.text((559, 771), "Sens de l’écoulement", size=18)
+        d.text((559, 802), "Plan de coupe A–A", size=18)
+    with d.style(color=CYAN, line_width=2, layer=4):
+        d.arrow((507, 765), (545, 765), head_length=8, head_width=6)
+    with d.style(color=AMBER, line_width=1.6, dash=(7, 4), layer=4):
+        d.line((507, 796), (545, 796))
+
+
+def main() -> None:
+    drawing = Drawing()
+    draw_layout(drawing)
+    draw_longitudinal_section(drawing)
+    draw_axial_section(drawing)
+    draw_notes(drawing)
+    drawing.export(Path.cwd() / "venturi", ["svg", "png"], margin=0)
+
+
+if __name__ == "__main__":
+    main()

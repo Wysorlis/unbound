@@ -1,0 +1,18 @@
+from unbound import Drawing, LinearGradient, Vec2
+
+
+def main() -> None:
+    d = Drawing()
+    left, top, right = Vec2(-48, 48), Vec2(0, -48), Vec2(48, 48)
+    gradient = LinearGradient(left, right, [(0, "#457b9d"), (1, "#2a9d8f")])
+
+    with d.style(color=gradient, line_width=5, line_cap="round"):
+        d.line(left, top)
+        d.line(top, right)
+        d.line(top.lerp(left, 7 / 12), top.lerp(right, 7 / 12))
+
+    d.export("basic", ["svg", "png", "pdf"])
+
+
+if __name__ == "__main__":
+    main()
